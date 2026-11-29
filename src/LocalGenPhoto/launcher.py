@@ -85,6 +85,12 @@ def save_download(download, parent) -> None:
     download.accept()
 
 
+def refresh_icon(view) -> None:
+    """重送視窗圖示。啟動時電腦忙，Windows 可能抓不到圖示而一直顯示通用圖示。"""
+    view.setWindowIcon(QIcon())
+    view.setWindowIcon(QIcon(str(ICON_FILE)))
+
+
 class Launcher:
     def __init__(self, view: QWebEngineView, log_dir: Path):
         self.view = view
@@ -178,6 +184,10 @@ def main() -> int:
     page.settings().setAttribute(
         QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
     view.setWindowTitle("LocalGenPhoto")
+    # 每次頁面載入完（等待畫面、主介面）都重送一次，稍後再補一次
+    view.loadFinished.connect(lambda _ok: (
+        refresh_icon(view),
+        QTimer.singleShot(3000, view, lambda: refresh_icon(view))))
     view.resize(1400, 900)
 
     launcher = Launcher(view, log_dir)
