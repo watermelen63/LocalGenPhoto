@@ -922,6 +922,53 @@
             font-size: 22px;
         }
 
+        /* 圖庫右上角：全部刪除 + 搜尋欄 */
+        .gallery-tools {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            max-width: 100%;
+        }
+
+        .gallery-tools .gallery-search-wrapper {
+            width: 340px;
+            min-width: 0;
+        }
+
+        .delete-all-btn {
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 9px 14px;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            color: #a33;
+            cursor: pointer;
+        }
+
+        .delete-all-btn img {
+            width: 18px;
+            height: 18px;
+        }
+
+        .delete-all-btn:hover:not(:disabled) {
+            background: #eee2d4;
+        }
+
+        .delete-all-btn:disabled {
+            opacity: 0.45;
+            cursor: default;
+        }
+
+        @media (max-width: 768px) {
+            .gallery-tools,
+            .gallery-tools .gallery-search-wrapper {
+                width: 100%;
+            }
+        }
+
         /* 刪除確認框：出現在視窗上方 */
         .delete-confirm {
             margin: 16px auto auto;
@@ -1261,14 +1308,24 @@
 
     </div>
 
-    <div class="gallery-search-wrapper">
-        <i class="fa-solid fa-magnifying-glass"></i>
+    <div class="gallery-tools">
 
-        <input
-            type="text"
-            id="gallery-search"
-            placeholder="搜尋圖片名稱或提示詞..."
-        >
+        <button type="button" id="delete-all-button"
+                class="delete-all-btn" disabled>
+            <img alt="">
+            全部刪除
+        </button>
+
+        <div class="gallery-search-wrapper">
+            <i class="fa-solid fa-magnifying-glass"></i>
+
+            <input
+                type="text"
+                id="gallery-search"
+                placeholder="搜尋圖片名稱或提示詞..."
+            >
+        </div>
+
     </div>
 
 </header>
@@ -1398,6 +1455,9 @@
 
         const gallerySearch =
             document.getElementById('gallery-search');
+
+        const deleteAllButton =
+            document.getElementById('delete-all-button');
 
         const toggleSidebarButton =
             document.getElementById('btn-toggle-sidebar-create');
@@ -2033,10 +2093,13 @@ titleText.replaceWith(input);
         }
 
         // 顯示上方的確認框，按 ✓ 才回傳 true
-        function askDeleteConfirm() {
+        function askDeleteConfirm(message = '確認刪除？') {
             const dialog = document.getElementById('delete-confirm');
 
             if (dialog.open) return Promise.resolve(false);
+
+            document.getElementById('delete-confirm-text')
+                .textContent = message;
 
             // 清掉上次的結果，按 Esc 關閉時才不會沿用
             dialog.returnValue = '';
@@ -2051,10 +2114,8 @@ titleText.replaceWith(input);
             });
         }
 
-        // 刪掉後端的檔案與紀錄，再從畫面上移除
-        async function deleteImage(url) {
-            if (!await askDeleteConfirm()) return;
-
+        // 刪掉後端的檔案與紀錄；成功回傳 true
+        async function requestDelete(url) {
             try {
                 const response = await fetch(url, { method: 'DELETE' });
 
@@ -2062,16 +2123,22 @@ titleText.replaceWith(input);
                 if (!response.ok && response.status !== 404) {
                     throw new Error(`HTTP ${response.status}`);
                 }
+                return true;
+
             } catch (error) {
                 console.error('刪除圖片失敗：', error);
-                alert('刪除圖片失敗，請確認後端已啟動。');
-                return;
+                return false;
             }
+        }
+
+        // 把已刪除的圖片從紀錄與畫面上移除
+        function removeImages(urls) {
+            if (urls.size === 0) return;
 
             // 記住已刪除的圖，避免合併舊紀錄時又出現
-            deletedImageUrls.add(url);
+            urls.forEach(url => deletedImageUrls.add(url));
 
-            const keep = image => image.url !== url;
+            const keep = image => !urls.has(image.url);
 
             state.sessions.forEach(session => {
                 // 直接改原陣列，生成中的紀錄才不會被換掉
@@ -2085,8 +2152,49 @@ titleText.replaceWith(input);
             renderGallery();
             renderPreview();
 
-            if (imageViewer.open && viewerUrl === url) {
+            if (imageViewer.open && urls.has(viewerUrl)) {
                 imageViewer.close();
+            }
+        }
+
+        async function deleteImage(url) {
+            if (!await askDeleteConfirm()) return;
+
+            if (!await requestDelete(url)) {
+                alert('刪除圖片失敗，請確認後端已啟動。');
+                return;
+            }
+
+            removeImages(new Set([url]));
+        }
+
+        // 刪除圖庫裡的所有圖片（不受搜尋條件影響）
+        async function deleteAllImages() {
+            // 先記下目前的圖片，確認期間新生成的不會被刪到
+            const urls = [...new Set(state.sessions.flatMap(
+                session => session.images.map(image => image.url)
+            ))];
+
+            if (urls.length === 0) return;
+
+            const confirmed = await askDeleteConfirm(
+                `確認刪除全部 ${urls.length} 張圖片？`
+            );
+            if (!confirmed) return;
+
+            deleteAllButton.disabled = true;
+            const deleted = new Set();
+
+            for (const url of urls) {
+                if (await requestDelete(url)) deleted.add(url);
+            }
+
+            removeImages(deleted);
+            renderGallery();
+
+            const failed = urls.length - deleted.size;
+            if (failed > 0) {
+                alert(`有 ${failed} 張刪除失敗，請確認後端已啟動。`);
             }
         }
 
@@ -2136,6 +2244,8 @@ titleText.replaceWith(input);
                     promptText: session.promptText || ''
                 }))
             );
+
+            deleteAllButton.disabled = allImages.length === 0;
 
             /*
              * createdAt 越大代表時間越新。
@@ -2254,6 +2364,11 @@ titleText.replaceWith(input);
         gallerySearch.addEventListener(
             'input',
             renderGallery
+        );
+
+        deleteAllButton.addEventListener(
+            'click',
+            deleteAllImages
         );
 
         /* =========================
@@ -2596,6 +2711,8 @@ titleText.replaceWith(input);
             renderPreview();
             showSingleCreateView();
         }
+
+        deleteAllButton.querySelector('img').src = TRASH_ICON;
 
         init();
 
