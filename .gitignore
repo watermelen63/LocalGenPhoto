@@ -10,3 +10,4 @@ data/*.db-shm
 
 # 使用者上傳的參考圖片
 data/uploads/
+dist/

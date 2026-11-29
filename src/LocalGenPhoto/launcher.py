@@ -119,6 +119,10 @@ class Launcher:
         if is_up(OLLAMA_CHECK):
             return
         ollama = shutil.which("ollama")
+        # 剛安裝完 Ollama 時 PATH 可能還沒更新，再找預設安裝位置
+        default = Path(os.getenv("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe"
+        if ollama is None and default.is_file():
+            ollama = str(default)
         if ollama is None:
             self.warning = "找不到 Ollama，提示詞無法翻譯。請安裝 Ollama 後重新啟動。"
             return
