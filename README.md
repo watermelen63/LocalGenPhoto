@@ -27,7 +27,7 @@
 
 ## 安裝
 
-1. 取得 `LocalGenPhoto-Setup.exe`（打包方式見[下方](#打包安裝檔)）。
+1. 下載 [LocalGenPhoto-Setup.exe](https://github.com/watermelen63/LocalGenPhoto/releases/latest/download/LocalGenPhoto-Setup.exe)（其他版本見 [Releases](https://github.com/watermelen63/LocalGenPhoto/releases)；自行打包見[下方](#打包安裝檔)）。
 2. 執行安裝檔，不需要系統管理員權限。
 3. 第一次開啟時會跳出下載視窗，依序安裝：
    - Python 與套件
