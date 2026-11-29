@@ -1,5 +1,8 @@
 """
-PostgreSQL 資料庫模組（SQLAlchemy 2.0 + psycopg v3）
+SQLite 資料庫模組（SQLAlchemy 2.0，Python 內建 sqlite3，不需另外安裝資料庫）
+
+資料庫檔案：使用者資料夾裡的 localgenphoto.db（位置見 paths.py；
+可用環境變數 LOCALGENPHOTO_DB 指定其他檔案）
 
 管理四張主要資料表：
 1. chat_sessions       取代 data/chat_sessions.json（前端創作工作區紀錄）
@@ -7,15 +10,13 @@ PostgreSQL 資料庫模組（SQLAlchemy 2.0 + psycopg v3）
 3. generation_records  紀錄 server.py /generate 單次推論參數與耗時
 4. conversations       保存 llm_api.py / image_api.py 多輪對話上下文（依 conversation_id）
 
-連線字串讀取順序：
-    環境變數 DATABASE_URL -> 專案根目錄 .env -> 預設本機連線字串
+第一次建立資料庫時，會自動匯入舊有的 JSON 紀錄。
 """
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -32,49 +33,25 @@ from sqlalchemy import (
     Text,
     create_engine,
     delete,
+    event,
     func,
     select,
-    text,
 )
-from sqlalchemy.engine import Engine, URL, make_url
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
-ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "data"
-LEGACY_SESSIONS_JSON = DATA_DIR / "chat_sessions.json"
-LEGACY_PHOTO_JSON = DATA_DIR / "photo.json"
-
 try:
-    from dotenv import load_dotenv
-
-    load_dotenv(ROOT / ".env")
+    from paths import DATA_DIR, LEGACY_DATA_DIR, prepare_data_dir
 except ImportError:
-    env_file = ROOT / ".env"
-    if env_file.is_file():
-        for raw_line in env_file.read_text(encoding="utf-8").splitlines():
-            line = raw_line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                key, _, val = line.partition("=")
-                os.environ.setdefault(key.strip(), val.strip().strip("'\""))
+    from Background.paths import DATA_DIR, LEGACY_DATA_DIR, prepare_data_dir
 
-DEFAULT_DATABASE_URL = (
-    "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/localgenphoto"
-)
+LEGACY_SESSIONS_JSON = LEGACY_DATA_DIR / "chat_sessions.json"
+LEGACY_PHOTO_JSON = LEGACY_DATA_DIR / "photo.json"
 
 
-def normalize_database_url(raw_url: str) -> str:
-    """確保連線字串使用 psycopg (v3) driver，避免誤用 psycopg2。"""
-    url = raw_url.strip()
-    if url.startswith("postgres://"):
-        url = "postgresql+psycopg://" + url[len("postgres://") :]
-    elif url.startswith("postgresql://"):
-        url = "postgresql+psycopg://" + url[len("postgresql://") :]
-    return url
-
-
-def get_database_url() -> str:
-    return normalize_database_url(os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL))
+def get_database_path() -> Path:
+    return Path(os.getenv("LOCALGENPHOTO_DB") or DATA_DIR / "localgenphoto.db")
 
 
 class Base(DeclarativeBase):
@@ -179,66 +156,45 @@ _initialized = False
 
 
 class DatabaseUnavailableError(RuntimeError):
-    """當 PostgreSQL 無法連線或尚未設定正確密碼時拋出。"""
-
-
-def _ensure_database_exists(url: URL) -> None:
-    """若目標 PostgreSQL 資料庫尚未建立，自動連線至 postgres 預設庫建立之。"""
-    if not url.drivername.startswith("postgresql"):
-        return
-    target_db = url.database
-    if not target_db or not re.fullmatch(r"[A-Za-z0-9_-]+", target_db):
-        return
-
-    admin_url = url.set(database="postgres")
-    admin_engine = create_engine(admin_url, isolation_level="AUTOCOMMIT", pool_pre_ping=True)
-    try:
-        with admin_engine.connect() as conn:
-            exists = conn.execute(
-                text("SELECT 1 FROM pg_database WHERE datname = :dbname"),
-                {"dbname": target_db},
-            ).scalar()
-            if not exists:
-                conn.execute(text(f'CREATE DATABASE "{target_db}" ENCODING \'UTF8\''))
-                print(f"[db] 已自動建立 PostgreSQL 資料庫：{target_db}")
-    finally:
-        admin_engine.dispose()
+    """當資料庫檔案無法開啟或讀寫時拋出。"""
 
 
 def _get_engine_and_session() -> tuple[Engine, sessionmaker[Session]]:
     global _engine, _session_factory
     if _engine is None or _session_factory is None:
-        db_url = get_database_url()
-        _engine = create_engine(db_url, pool_pre_ping=True)
+        path = get_database_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # server.py 和 image_api.py 是兩個行程，遇到對方正在寫入時最多等 30 秒
+        _engine = create_engine(
+            f"sqlite:///{path.as_posix()}", connect_args={"timeout": 30}
+        )
+
+        @event.listens_for(_engine, "connect")
+        def _enable_wal(connection, _record):
+            connection.execute("PRAGMA journal_mode=WAL")  # 讀寫可同時進行
+
         _session_factory = sessionmaker(autocommit=False, autoflush=False, bind=_engine)
     return _engine, _session_factory
 
 
 def init_db(*, raise_on_error: bool = True) -> bool:
-    """初始化資料庫（自動建庫、建表，並在空表時匯入舊有 JSON 紀錄）。"""
+    """初始化資料庫（自動建檔、建表，並在空表時匯入舊有 JSON 紀錄）。"""
     global _initialized, _engine, _session_factory
     with _init_lock:
         if _initialized:
             return True
         try:
-            db_url = get_database_url()
-            parsed_url = make_url(db_url)
-            _ensure_database_exists(parsed_url)
-
+            prepare_data_dir()  # 要在建立資料庫之前，才搬得到舊資料
             engine, session_factory = _get_engine_and_session()
             Base.metadata.create_all(bind=engine)
             _migrate_legacy_json(session_factory)
             _initialized = True
-            safe_url = parsed_url.render_as_string(hide_password=True)
-            print(f"[db] PostgreSQL 已就緒：{safe_url}")
+            print(f"[db] SQLite 已就緒：{get_database_path()}")
             return True
         except Exception as exc:
             _engine = None
             _session_factory = None
-            msg = (
-                f"PostgreSQL 連線或初始化失敗：{exc}。"
-                "請確認 PostgreSQL 服務已啟動，並在專案根目錄 .env 設定正確的 DATABASE_URL。"
-            )
+            msg = f"SQLite 初始化失敗：{exc}"
             print(f"[db] 警告：{msg}")
             if raise_on_error:
                 raise DatabaseUnavailableError(msg) from exc
@@ -345,7 +301,7 @@ def _photo_model_to_dict(row: PhotoRecordModel) -> dict[str, Any]:
 
 
 def _migrate_legacy_json(session_factory: sessionmaker[Session]) -> None:
-    """若 PostgreSQL 資料表為空且舊有 JSON 檔有資料，自動匯入一次。"""
+    """若資料表為空且舊有 JSON 檔有資料，自動匯入一次。"""
     with session_factory() as db:
         session_count = db.scalar(select(func.count()).select_from(ChatSessionModel)) or 0
         if session_count == 0 and LEGACY_SESSIONS_JSON.is_file():
@@ -492,6 +448,15 @@ def find_photo_record(image_id: str) -> dict[str, Any] | None:
             return _photo_model_to_dict(row) if row is not None else None
     except SQLAlchemyError as exc:
         raise DatabaseUnavailableError(f"查詢圖片紀錄失敗：{exc}") from exc
+
+
+def delete_photo_record(image_id: str) -> None:
+    try:
+        with get_session() as db:
+            db.execute(delete(PhotoRecordModel).where(PhotoRecordModel.image_id == image_id))
+            db.commit()
+    except SQLAlchemyError as exc:
+        raise DatabaseUnavailableError(f"刪除圖片紀錄失敗：{exc}") from exc
 
 
 def insert_photo_record(record: dict[str, Any]) -> dict[str, Any]:

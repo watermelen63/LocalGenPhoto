@@ -153,7 +153,7 @@ async def on_db_error(_: Request, exc: DatabaseUnavailableError):
 
 
 # ---------------------------------------------------------------------------
-# 對話狀態（Conversation Manager，存於 PostgreSQL conversations 表）
+# 對話狀態（Conversation Manager，存於 SQLite conversations 表）
 # ---------------------------------------------------------------------------
 _lock = threading.Lock()
 

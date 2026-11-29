@@ -5,13 +5,18 @@
     "title": "單次生成圖片",
     "titleEdited": true,
     "createdAt": 1795758038368,
-    "promptText": "",
-    "prompt": "",
-    "style": "",
-    "proportion": "",
-    "resolution": "",
-    "num": "",
+    "promptText": "星街彗星在森林中散步，吸收新鮮的空氣，順便欣賞森林裡的風景",
+    "prompt": "星街彗星在森林中散步，吸收新鮮的空氣，順便欣賞森林裡的風景",
+    "style": "動漫風格",
+    "proportion": "1:1",
+    "resolution": "512",
+    "num": "1",
     "example": "",
-    "images": []
+    "images": [
+      {
+        "url": "http://127.0.0.1:8002/api/v1/images/img_9c2145cd41b6",
+        "createdAt": 1795783190259
+      }
+    ]
   }
 ]
