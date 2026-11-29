@@ -2,7 +2,7 @@
 ; 安裝檔只放程式本身；Python 套件與模型在第一次開啟時由 setup.ps1 下載。
 
 #define AppName "LocalGenPhoto"
-#define AppVersion "0.1.0"
+#define AppVersion "0.1.1"
 #ifndef UvPath
   #error 請用 build.ps1 編譯（需要指定 UvPath）
 #endif
@@ -14,6 +14,9 @@ AppVersion={#AppVersion}
 ; 裝在使用者資料夾：不需要系統管理員權限，之後才能在裡面建立 .venv
 DefaultDirName={localappdata}\Programs\{#AppName}
 PrivilegesRequired=lowest
+; Inno Setup 6.7 預設開啟的 RedirectionGuard 會傳給安裝完成後啟動的下載腳本，
+; 讓 uv 無法使用自己建立的資料夾連結（os error 448）。本安裝檔不提權，關閉即可。
+RedirectionGuard=no
 DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
