@@ -969,6 +969,43 @@
             }
         }
 
+        /* 圖片的右鍵選單 */
+        .image-menu {
+            position: fixed;
+            z-index: 1000;
+            min-width: 120px;
+            padding: 4px;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+        }
+
+        .image-menu[hidden] {
+            display: none;
+        }
+
+        .image-menu button {
+            display: block;
+            width: 100%;
+            padding: 8px 14px;
+            background: transparent;
+            border: none;
+            border-radius: 5px;
+            color: var(--text-main);
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .image-menu button[hidden] {
+            display: none;
+        }
+
+        .image-menu button:hover,
+        .image-menu button:focus-visible {
+            background: #eee2d4;
+        }
+
         /* 刪除確認框：出現在視窗上方 */
         .delete-confirm {
             margin: 16px auto auto;
@@ -1344,6 +1381,13 @@
         <div class="viewer-actions" id="viewer-actions"></div>
         <img id="viewer-image" alt="生成圖片">
     </dialog>
+
+    <!-- 圖片的右鍵選單 -->
+    <div id="image-menu" class="image-menu" role="menu" hidden>
+        <button type="button" role="menuitem" data-action="zoom">放大</button>
+        <button type="button" role="menuitem" data-action="download">下載</button>
+        <button type="button" role="menuitem" data-action="delete">刪除</button>
+    </div>
 
     <!-- 刪除圖片前的確認框（按 Esc 等同取消） -->
     <dialog id="delete-confirm" class="delete-confirm"
@@ -1850,13 +1894,6 @@
                         aria-label="重新命名">
                     <i class="fa-solid fa-pen"></i>
                 </button>
-
-                <button type="button"
-                        class="delete-btn"
-                        title="刪除紀錄"
-                        aria-label="刪除紀錄">
-                    <i class="fa-solid fa-trash"></i>
-                </button>
             </span>
         `;
 
@@ -1939,15 +1976,6 @@ titleText.replaceWith(input);
                 return;
             }
 
-            /* 刪除 */
-
-            if (event.target.closest('.delete-btn')) {
-                event.stopPropagation();
-
-                deleteSession(session.id);
-                return;
-            }
-
             /* 避免點擊輸入欄位時開啟創作 */
 
             if (event.target.closest('.history-title-input')) {
@@ -1962,46 +1990,6 @@ titleText.replaceWith(input);
 
         creationHistory.appendChild(item);
     });
-}
-
-        /* =========================
-           10. 刪除創作
-        ========================= */
-
-        function deleteSession(id) {
-
-    deletedIds.add(id);
-    previewImages = [];
-
-    // 直接刪除創作紀錄
-    state.sessions = state.sessions.filter(
-        session => session.id !== id
-    );
-
-    if (state.currentSessionId === id) {
-        state.currentSessionId =
-            state.sessions.length > 0
-                ? state.sessions[0].id
-                : null;
-    }
-
-    if (!state.currentSessionId) {
-        createNewSession();
-    } else {
-        const currentSession = getCurrentSession();
-
-        if (currentSession) {
-            singlePrompt.value =
-                currentSession.promptText || '';
-        }
-    }
-
-    saveState();
-    renderSidebar();
-    renderGallery();
-
-    showSingleCreateView();
-    renderPreview();
 }
 
         /* =========================
@@ -2055,6 +2043,7 @@ titleText.replaceWith(input);
             const frame = document.createElement('div');
 
             frame.className = 'image-frame';
+            frame.dataset.url = url;
             img.addEventListener('click', () => openViewer(url));
             frame.appendChild(img);
             frame.appendChild(createImageButton(
@@ -2091,6 +2080,87 @@ titleText.replaceWith(input);
             imageViewer.showModal();
             viewerClose.focus();
         }
+
+        /* 右鍵選單：整個畫面封鎖原本的右鍵，只有在圖片上才出現自己的選單 */
+
+        const imageMenu = document.getElementById('image-menu');
+        let menuUrl = null;
+
+        function hideImageMenu() {
+            imageMenu.hidden = true;
+        }
+
+        // 檢視畫面的圖片四周有留白，只有點在圖片本身才算
+        function isOnViewerImage(event) {
+            const box = viewerImage.getBoundingClientRect();
+            const scale = Math.min(
+                box.width / viewerImage.naturalWidth,
+                box.height / viewerImage.naturalHeight
+            );
+
+            return Math.abs(event.clientX - (box.left + box.width / 2))
+                    <= viewerImage.naturalWidth * scale / 2
+                && Math.abs(event.clientY - (box.top + box.height / 2))
+                    <= viewerImage.naturalHeight * scale / 2;
+        }
+
+        document.addEventListener('contextmenu', event => {
+            event.preventDefault();
+            hideImageMenu();
+
+            const frame = event.target.closest('.image-frame');
+            const inViewer =
+                event.target === viewerImage && isOnViewerImage(event);
+
+            if (!frame && !inViewer) return;
+
+            menuUrl = inViewer ? viewerUrl : frame.dataset.url;
+
+            // 已經在放大檢視時，不需要「放大」
+            imageMenu.querySelector('[data-action="zoom"]').hidden = inViewer;
+
+            // 檢視視窗開著時，選單要放在它裡面才按得到
+            (imageViewer.open ? imageViewer : document.body)
+                .appendChild(imageMenu);
+
+            imageMenu.hidden = false;
+
+            // 靠近邊緣時往內縮，避免超出視窗
+            imageMenu.style.left = `${Math.min(
+                event.clientX, window.innerWidth - imageMenu.offsetWidth - 8
+            )}px`;
+            imageMenu.style.top = `${Math.min(
+                event.clientY, window.innerHeight - imageMenu.offsetHeight - 8
+            )}px`;
+        });
+
+        imageMenu.addEventListener('click', event => {
+            const action = event.target.dataset.action;
+            if (!action) return;
+
+            hideImageMenu();
+
+            if (action === 'zoom') openViewer(menuUrl);
+            if (action === 'download') downloadImage(menuUrl);
+            if (action === 'delete') deleteImage(menuUrl);
+        });
+
+        // 點別的地方、按 Esc、捲動或縮放視窗時收起選單
+        document.addEventListener('pointerdown', event => {
+            if (!imageMenu.contains(event.target)) hideImageMenu();
+        });
+
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !imageMenu.hidden) {
+                event.preventDefault();  // 只關選單，不要連檢視一起關掉
+                hideImageMenu();
+            }
+        });
+
+        document.addEventListener('scroll', hideImageMenu, true);
+        window.addEventListener('resize', hideImageMenu);
+        window.addEventListener('blur', hideImageMenu);
+        imageViewer.addEventListener('close', hideImageMenu);
 
         // 顯示上方的確認框，按 ✓ 才回傳 true
         function askDeleteConfirm(message = '確認刪除？') {

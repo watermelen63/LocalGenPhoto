@@ -8,6 +8,7 @@ LocalGenPhoto 啟動程式
 關閉視窗時，只結束本程式啟動的後端。
 """
 
+import ctypes
 import html
 import os
 import shutil
@@ -18,6 +19,7 @@ import urllib.request
 from pathlib import Path
 
 from PySide6.QtCore import QStandardPaths, QTimer, QUrl
+from PySide6.QtGui import QIcon
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication, QFileDialog
@@ -25,6 +27,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog
 ROOT = Path(__file__).resolve().parents[2]
 BACKGROUND = ROOT / "Background"
 UI_FILE = ROOT / "UI" / "LocalGenPhoto_UI.html"
+ICON_FILE = ROOT / "LocalGenPhoto_icon" / "icon.ico"  # 內含 16~256 各種尺寸
 STARTUP_TIMEOUT = 180  # 秒；第一次載入套件可能很慢
 
 sys.path.insert(0, str(BACKGROUND))
@@ -154,8 +157,13 @@ def main() -> int:
     log_dir = data_dir / "logs"
     log_dir.mkdir(exist_ok=True)
 
+    if os.name == "nt":
+        # 沒有指定的話，工作列會顯示 pythonw.exe 的圖示
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LocalGenPhoto")
+
     app = QApplication(sys.argv)
     app.setApplicationName("LocalGenPhoto")
+    app.setWindowIcon(QIcon(str(ICON_FILE)))  # 之後開的對話框也沿用
 
     # 具名的 profile 才會保存 localStorage
     profile = QWebEngineProfile("LocalGenPhoto", app)

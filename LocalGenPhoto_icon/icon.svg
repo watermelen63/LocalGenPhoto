@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<rect width="512" height="512" rx="112" fill="#110D1C"/>
+<g fill="#A78BFA">
+<rect x="136" y="136" width="34" height="34" rx="7" fill-opacity="0.9"/>
+<rect x="180" y="136" width="34" height="34" rx="7" fill-opacity="0.65"/>
+<rect x="136" y="180" width="34" height="34" rx="7" fill-opacity="0.65"/>
+<rect x="224" y="136" width="34" height="34" rx="7" fill-opacity="0.4"/>
+<rect x="180" y="180" width="34" height="34" rx="7" fill-opacity="0.4"/>
+<rect x="136" y="224" width="34" height="34" rx="7" fill-opacity="0.4"/>
+<rect x="268" y="136" width="34" height="34" rx="7" fill-opacity="0.2"/>
+<rect x="180" y="224" width="34" height="34" rx="7" fill-opacity="0.2"/>
+<rect x="136" y="268" width="34" height="34" rx="7" fill-opacity="0.2"/>
+<rect x="312" y="136" width="34" height="34" rx="7" fill-opacity="0.1"/>
+<rect x="136" y="312" width="34" height="34" rx="7" fill-opacity="0.1"/>
+</g>
+<circle cx="336" cy="222" r="22" fill="#A78BFA"/>
+<path d="M136 376 L214 286 L262 334 L300 298 L376 376 Z" fill="#A78BFA" fill-opacity="0.3" stroke="#A78BFA" stroke-width="12" stroke-linejoin="round"/>
+<rect x="112" y="112" width="288" height="288" rx="44" fill="none" stroke="#FFFFFF" stroke-width="14"/>
+</svg>
