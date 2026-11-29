@@ -784,10 +784,204 @@
             }
         }
         .preview-result {
+            display: block;
             max-width: 100%;
-            max-height: 100%;
-            object-fit: contain;
+            max-height: calc(100vh - 310px);
             border-radius: 8px;
+        }
+
+        .preview-canvas {
+            grid-template-columns: minmax(0, 1fr);
+        }
+
+        .preview-frame {
+            min-width: 0;
+            max-width: 100%;
+        }
+
+        /* =========================
+           圖片上的按鈕（滑鼠移到圖片上才顯示）
+        ========================= */
+
+        .image-frame {
+            position: relative;
+        }
+
+        .image-btn {
+            position: absolute;
+            top: 8px;
+            width: 36px;
+            height: 36px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(255, 255, 255, 0.9);
+            border: none;
+            border-radius: 50%;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+            cursor: pointer;
+            opacity: 0;
+            transition: opacity 0.15s;
+        }
+
+        .download-btn {
+            right: 8px;
+        }
+
+        .remove-image-btn {
+            left: 8px;
+        }
+
+        .image-btn img {
+            width: 22px;
+            height: 22px;
+        }
+
+        .image-frame:hover .image-btn,
+        .image-btn:focus-visible {
+            opacity: 1;
+        }
+
+        /* 觸控裝置沒有滑鼠，直接顯示 */
+        @media (hover: none) {
+            .image-btn {
+                opacity: 1;
+            }
+        }
+
+        /* 多張時排成兩欄，不用捲動就能看到全部 */
+        .preview-canvas.multiple {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            align-content: center;
+            gap: 12px;
+        }
+
+        .preview-canvas.multiple .preview-result {
+            max-height: max(160px, calc((100vh - 320px) / 2));
+        }
+
+        /* 兩張時只有一列，可以用滿高度 */
+        .preview-canvas.multiple.two .preview-result {
+            max-height: calc(100vh - 310px);
+        }
+
+        /* =========================
+           圖片詳細檢視
+        ========================= */
+
+        .image-frame > img {
+            cursor: zoom-in;
+        }
+
+        .viewer {
+            width: 100vw;
+            height: 100vh;
+            max-width: none;
+            max-height: none;
+            padding: 72px 24px 24px;
+            background: rgba(20, 12, 8, 0.94);
+            border: none;
+        }
+
+        .viewer[open] {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* 圖片縮放到剛好放進視窗，不裁切 */
+        #viewer-image {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+
+        /* 右上角由右到左：關閉、下載、刪除 */
+        .viewer-actions {
+            position: absolute;
+            top: 16px;
+            right: 16px;
+            display: flex;
+            gap: 12px;
+        }
+
+        .viewer-actions .image-btn {
+            position: static;
+            width: 44px;
+            height: 44px;
+            opacity: 1;
+        }
+
+        .viewer-actions .image-btn img {
+            width: 26px;
+            height: 26px;
+        }
+
+        .viewer-close {
+            color: #111;
+            font-size: 22px;
+        }
+
+        /* 刪除確認框：出現在視窗上方 */
+        .delete-confirm {
+            margin: 16px auto auto;
+            padding: 12px 16px;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+            color: var(--text-main);
+        }
+
+        .delete-confirm::backdrop {
+            background: rgba(0, 0, 0, 0.25);
+        }
+
+        .delete-confirm form {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            white-space: nowrap;
+        }
+
+        .delete-confirm p {
+            margin-right: 8px;
+            font-size: 15px;
+            font-weight: 700;
+        }
+
+        .delete-confirm button {
+            width: 36px;
+            height: 36px;
+            background: var(--bg-dark);
+            border: 1px solid var(--border);
+            border-radius: 50%;
+            font-size: 18px;
+            cursor: pointer;
+        }
+
+        .delete-confirm button:hover {
+            background: #eee2d4;
+        }
+
+        .delete-confirm .confirm-yes {
+            color: #2e7d32;
+        }
+
+        .delete-confirm .confirm-no {
+            color: #a33;
+        }
+
+        /* 生成中：鎖住的項目變淡，只有圖庫照常使用 */
+        body.generating #single-create-form :disabled,
+        body.generating .ratio-option,
+        body.generating .upload-dropzone {
+            cursor: not-allowed;
+            opacity: 0.55;
+        }
+
+        body.generating .history-actions {
+            display: none;
         }
 
     </style>
@@ -1088,6 +1282,24 @@
 
     </section>
 
+    <!-- 圖片詳細檢視（按 Esc 也可關閉） -->
+    <dialog id="image-viewer" class="viewer" aria-label="圖片詳細檢視">
+        <div class="viewer-actions" id="viewer-actions"></div>
+        <img id="viewer-image" alt="生成圖片">
+    </dialog>
+
+    <!-- 刪除圖片前的確認框（按 Esc 等同取消） -->
+    <dialog id="delete-confirm" class="delete-confirm"
+            aria-labelledby="delete-confirm-text">
+        <form method="dialog">
+            <p id="delete-confirm-text">確認刪除？</p>
+            <button class="confirm-yes" value="yes"
+                    title="確認" aria-label="確認">✓</button>
+            <button class="confirm-no" value="no"
+                    title="取消" aria-label="取消" autofocus>✕</button>
+        </form>
+    </dialog>
+
     <!-- =========================
          JavaScript
     ========================= -->
@@ -1239,6 +1451,18 @@
 
         const deletedIds = loadDeletedIds();
 
+        function loadDeletedImageUrls() {
+            try {
+                return new Set(JSON.parse(
+                    localStorage.getItem('deleted_image_urls') || '[]'
+                ));
+            } catch (error) {
+                return new Set();
+            }
+        }
+
+        const deletedImageUrls = loadDeletedImageUrls();
+
         // 成功讀過檔案之後才允許寫入，避免蓋掉檔案裡的紀錄
         let fileMerged = false;
         let mergePromise = null;
@@ -1254,6 +1478,10 @@
             localStorage.setItem(
                 'deleted_session_ids',
                 JSON.stringify([...deletedIds])
+            );
+            localStorage.setItem(
+                'deleted_image_urls',
+                JSON.stringify([...deletedImageUrls])
             );
         }
 
@@ -1367,6 +1595,10 @@
             }
 
             fileSessions.forEach(fileSession => {
+                fileSession.images = fileSession.images.filter(
+                    image => !deletedImageUrls.has(image.url)
+                );
+
                 const local = state.sessions.find(
                     session => session.id === fileSession.id
                 );
@@ -1570,6 +1802,12 @@
 
         item.addEventListener('click', event => {
 
+            /* 生成中只能回到生成頁面看進度，不能改紀錄 */
+            if (isGenerating) {
+                showSingleCreateView();
+                return;
+            }
+
             /* 重新命名 */
 
             if (event.target.closest('.rename-btn')) {
@@ -1673,6 +1911,7 @@ titleText.replaceWith(input);
         function deleteSession(id) {
 
     deletedIds.add(id);
+    previewImages = [];
 
     // 直接刪除創作紀錄
     state.sessions = state.sessions.filter(
@@ -1714,6 +1953,167 @@ titleText.replaceWith(input);
                 sidebar.classList.toggle('active');
             } else {
                 sidebar.classList.toggle('collapsed');
+            }
+        }
+
+        /* =========================
+           下載圖片
+        ========================= */
+
+        // 圖示內容來自 src/LocalGenPhoto/downloadingbutton_87211.png
+        // （視窗元件讀不到相對路徑的檔案，所以直接內嵌）
+        const DOWNLOAD_ICON =
+            'data:image/png;base64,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';
+
+        // 圖示取自 src/LocalGenPhoto/TrashCan.jpg（已去除格子背景）
+        const TRASH_ICON =
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHwAAAB8CAYAAACrHtS+AAAE9UlEQVR42u2dTYhVZRjHf3ecScWMbiEUjqtUbFRsUwy4SJhAJ8YULGzVSqZFECHiwlFDhDYRIkKgKBQuLBQC8yPxC1z0gaumUAJXweTCmKkoxfw4LTzJ9Xhm5p57n3Pu+/H/w13de597zvN73ue8H8/7XpAkKVzVrAzV63Uf7rcb6AdWAQuBa8BZ4AeXL3piYkLAC2g18E2Bz/e7FgCWwLsCzl7ngKQgbIDv0++dCtEpIQIfToENtGlnMLXTH5JzugODnZRg8zvrx59auLuwq7Qv4A7CSAQ8HthBQPcd+NUCnz2cPocne50sYOsQmniZdBw+BNwoaWzbTGu7ULDHfhVYUqXvQhiHb0thJMDXDWPb/1+/GAybkiahFP2dF4FFoab2Mlp4q44YAz4AjhkBb/feZgM3XWjlLrfwo218d376/cZM8CvwRguwVxrcyy1gn2EfIsgWXkWauwL0Vdjykk638tjn0vsqBtALmkvP0ymHxuUJ8Dew3sDe2DTvb4oV+KBj9zYH+CrTJ7gOvIn9Yo0mXhzVczkdw9+ayAQHpnjvZQH3S8/nZIK/Mqn6CCpxeqyXnqBSMfXSJaX0EJVkXjtjAF4T94falRMEu0Js4X+I9aTamRMEu30HXgc+FtumtT0nCIZ9XQ8fBL4E5opre2x86aWfBp7KVJW8DlwWy86VUlXdSz8NvJIJgrXAqPhWA92FYdkJYEUmCNYoCB5qSQzj8DM5QTAEfBsh8IuxTryc5EElS2MQLAfOE/6Cj2baUv0MvJYJgpcCC4IfBXx6B2WDYGnBunOXtEfAaakObignCA57cO2fC7hdELyTEwSfotWyqILgvUwQPGudVgXcbY0DmzNB0JMGwf2Sf/tDdKiP09rNgwURUz6qeHFXO3J2pY64VF8g4OXro5zHwd4pPn+5zGISpXQPZJnSu3U6AsFVuSqlSwIu4JKASwIuCbgk4JKASwKe1XUenYJ8qw1boxlbK9sooWq08zaa8cHiFKce4C42s3c1o5nAWokzirWY94dvnQJ2UeesM3L0mlB3yroAvJnNh1uatHW8ic9soLm6+Ok0glJ6S6muZrQwcxuYZWDrd2BeyYtF0aZ0y9Jhq02Kl9RL9+P3xzVUdf/mLPeOP6lRtvvALas+76mFo5k2KVzgCl45ScePhQxc58SphcsnIY/DJXXaJDlJKZ1QJl5CvqZggD+B/lNd6avDLfOWgJenf3BvI+N8AY/reakWXqJmOBg8eobj2RHR6qXH0cI1pyAnyScCrmhGy6MCHvW9KKUr4ARcEnCNnwUcL1e5VMQoCbhSuoBLAq57kZMkAZc00yaF6vAeQ1szUYmTWpiklK7VMt2LWrgk4KgAQk6SBFwBJ+AV/b7Vatm/Ao4XS5qzjezUBRwvdo/ewa0zWwU8RwsMbd01svOMgPuR0vuM7MwR8PL0guHz2QrUYuNrF/AWdBP3tihfa/F7B0ICPlYCgI2GtpYZ2Rluw0fvhgS817jVHQe+MLL1GfCTgZ0TwH4iL9537TSIJOATKpx7hgf9JzF4vqulDOCvimt8vfQLcq2be9bKAj4gvm42gC4dwVGJBmKZeHlarN0K/LKB/xl5J64W49TqJWwP4BNsD+bS70f0TB91+V67OhD1WwJv1Su0WvaoPkkdsy8g0L2+ZLBOLo++nzqpBhz0EPJIw/WPIUmS1HH9B7Af9vXv5LBOAAAAAElFTkSuQmCC';
+
+        function createImageButton(className, label, iconSource, onClick) {
+            const button = document.createElement('button');
+            const icon = document.createElement('img');
+
+            button.type = 'button';
+            button.className = `image-btn ${className}`;
+            button.title = label;
+            button.setAttribute('aria-label', label);
+            button.addEventListener('click', onClick);
+
+            if (iconSource) {
+                icon.src = iconSource;
+                icon.alt = '';
+                button.appendChild(icon);
+            } else {
+                button.textContent = '✕';
+            }
+
+            return button;
+        }
+
+        // 把圖片包起來：左上角刪除、右上角下載
+        function withImageButtons(img, url) {
+            const frame = document.createElement('div');
+
+            frame.className = 'image-frame';
+            img.addEventListener('click', () => openViewer(url));
+            frame.appendChild(img);
+            frame.appendChild(createImageButton(
+                'remove-image-btn', '刪除圖片', TRASH_ICON,
+                () => deleteImage(url)));
+            frame.appendChild(createImageButton(
+                'download-btn', '下載圖片', DOWNLOAD_ICON,
+                () => downloadImage(url)));
+
+            return frame;
+        }
+
+        const imageViewer = document.getElementById('image-viewer');
+        const viewerImage = document.getElementById('viewer-image');
+        let viewerUrl = null;
+
+        // 依序放入刪除、下載、關閉（畫面上由右到左就是關閉、下載、刪除）
+        const viewerClose = createImageButton(
+            'viewer-close', '關閉檢視', null, () => imageViewer.close());
+
+        document.getElementById('viewer-actions').append(
+            createImageButton(
+                'viewer-delete', '刪除圖片', TRASH_ICON,
+                () => deleteImage(viewerUrl)),
+            createImageButton(
+                'viewer-download', '下載圖片', DOWNLOAD_ICON,
+                () => downloadImage(viewerUrl)),
+            viewerClose
+        );
+
+        function openViewer(url) {
+            viewerUrl = url;
+            viewerImage.src = url;
+            imageViewer.showModal();
+            viewerClose.focus();
+        }
+
+        // 顯示上方的確認框，按 ✓ 才回傳 true
+        function askDeleteConfirm() {
+            const dialog = document.getElementById('delete-confirm');
+
+            if (dialog.open) return Promise.resolve(false);
+
+            // 清掉上次的結果，按 Esc 關閉時才不會沿用
+            dialog.returnValue = '';
+            dialog.showModal();
+
+            return new Promise(resolve => {
+                dialog.addEventListener(
+                    'close',
+                    () => resolve(dialog.returnValue === 'yes'),
+                    { once: true }
+                );
+            });
+        }
+
+        // 刪掉後端的檔案與紀錄，再從畫面上移除
+        async function deleteImage(url) {
+            if (!await askDeleteConfirm()) return;
+
+            try {
+                const response = await fetch(url, { method: 'DELETE' });
+
+                // 404 代表後端本來就沒有這張了，畫面上照樣移除
+                if (!response.ok && response.status !== 404) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+            } catch (error) {
+                console.error('刪除圖片失敗：', error);
+                alert('刪除圖片失敗，請確認後端已啟動。');
+                return;
+            }
+
+            // 記住已刪除的圖，避免合併舊紀錄時又出現
+            deletedImageUrls.add(url);
+
+            const keep = image => image.url !== url;
+
+            state.sessions.forEach(session => {
+                // 直接改原陣列，生成中的紀錄才不會被換掉
+                for (let i = session.images.length - 1; i >= 0; i--) {
+                    if (!keep(session.images[i])) session.images.splice(i, 1);
+                }
+            });
+            previewImages = previewImages.filter(keep);
+
+            saveState();
+            renderGallery();
+            renderPreview();
+
+            if (imageViewer.open && viewerUrl === url) {
+                imageViewer.close();
+            }
+        }
+
+        // 圖片來自後端（不同來源），要先抓成 blob 才能指定下載檔名
+        async function downloadImage(url) {
+            try {
+                const response = await fetch(url);
+
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+
+                const objectUrl =
+                    URL.createObjectURL(await response.blob());
+                const name = url.split('/').pop().split('?')[0];
+                const link = document.createElement('a');
+
+                link.href = objectUrl;
+                link.download =
+                    /\.(png|jpe?g|webp)$/i.test(name) ? name : `${name}.png`;
+                link.click();
+
+                setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+
+            } catch (error) {
+                console.error('下載失敗：', error);
+                alert('下載圖片失敗，請確認後端已啟動。');
             }
         }
 
@@ -1828,7 +2228,7 @@ titleText.replaceWith(input);
                 info.appendChild(prompt);
                 info.appendChild(date);
 
-                card.appendChild(img);
+                card.appendChild(withImageButtons(img, image.url));
                 card.appendChild(info);
 
                 galleryGrid.appendChild(card);
@@ -1979,9 +2379,8 @@ titleText.replaceWith(input);
             currentSession.proportion = ratio;
             currentSession.resolution = resolution;
             currentSession.num = count;
-            currentSession.example = referenceImageInput.files[0]
-                ? referenceImageInput.files[0].name
-                : '';
+            // 上傳成功後會填入圖片在我們這裡的檔名
+            currentSession.example = '';
 
             saveState();
             renderSidebar();
@@ -1993,7 +2392,7 @@ titleText.replaceWith(input);
                 aspect_ratio: toAspectRatio(ratio),
                 resolution: toSize(ratio, Number(resolution)),
                 count: 1
-            }, Number(count), Boolean(referenceImageInput.files[0]));
+            }, Number(count), referenceImageInput.files[0] || null);
         });
 
         /* =========================
@@ -2020,44 +2419,92 @@ titleText.replaceWith(input);
             };
         }
 
-        // 右側預覽顯示目前這筆創作的圖片
+        // 這次生成的圖片；舊圖只在圖庫看
+        let previewImages = [];
+
+        // 生成中鎖住設定欄位（圖庫按鈕與側邊欄開關不受影響）
+        function setGenerating(generating) {
+            isGenerating = generating;
+            document.body.classList.toggle('generating', generating);
+
+            singleCreateForm
+                .querySelectorAll('input, select, textarea, button')
+                .forEach(element => {
+                    element.disabled = generating;
+                });
+        }
+
+        // 右側預覽只顯示這次生成的圖片
         function renderPreview() {
             const canvas = document.getElementById('preview-canvas');
             const emptyState = canvas.querySelector('.preview-empty-state');
-            const images = getCurrentSession()?.images || [];
+            const images = previewImages;
 
-            canvas.querySelectorAll('.preview-result')
+            canvas.querySelectorAll('.preview-frame')
                 .forEach(element => element.remove());
 
             emptyState.style.display = images.length ? 'none' : '';
+            canvas.classList.toggle('multiple', images.length > 1);
+            canvas.classList.toggle('two', images.length === 2);
 
-            images.slice(-4).forEach(image => {
+            images.forEach(image => {
                 const img = document.createElement('img');
 
                 img.className = 'preview-result';
                 img.src = image.url;
                 img.alt = '生成圖片';
 
-                canvas.appendChild(img);
+                const frame = withImageButtons(img, image.url);
+
+                frame.classList.add('preview-frame');
+                canvas.appendChild(frame);
             });
 
-            previewState.textContent =
-                images.length ? '已生成' : '尚未生成';
+            previewState.textContent = isGenerating
+                ? '生成中'
+                : images.length ? '已生成' : '尚未生成';
+        }
+
+        async function uploadReference(file) {
+            const response = await fetch(`${IMAGE_API}/api/v1/assets`, {
+                method: 'POST',
+                headers: { 'Content-Type': file.type },
+                body: file
+            });
+            const result = await response.json();
+
+            if (!response.ok) {
+                throw new Error(
+                    result.error?.message || `HTTP ${response.status}`
+                );
+            }
+
+            return result.asset_id;
         }
 
         // 一次只要一張：生圖很久，分開送可避免瀏覽器等太久逾時
-        async function generateImages(session, payload, total, hasReference) {
-            const button = singleCreateForm.querySelector('.btn-generate');
-            const note = hasReference ? '（參考圖片尚未支援，本次不使用）' : '';
-            let done = 0;
+        async function generateImages(session, payload, total, referenceFile) {
+            // 全部生完才一起顯示在預覽區
+            const batch = [];
+            let failed = false;
 
-            isGenerating = true;
-            button.disabled = true;
+            setGenerating(true);
+            previewImages = [];
+            renderPreview();
 
             try {
+                if (referenceFile) {
+                    singleCreateStatus.textContent = '上傳參考圖片…';
+
+                    const assetId = await uploadReference(referenceFile);
+                    payload.input_image = { asset_id: assetId };
+                    session.example = `${assetId}.png`;
+                    saveState();
+                }
+
                 for (let i = 1; i <= total; i++) {
                     singleCreateStatus.textContent =
-                        `翻譯並生成第 ${i}/${total} 張，可能需要幾分鐘…${note}`;
+                        `翻譯並生成第 ${i}/${total} 張，可能需要幾分鐘…`;
                     previewState.textContent = '生成中';
 
                     const response = await fetch(
@@ -2081,20 +2528,22 @@ titleText.replaceWith(input);
                     if (!state.sessions.includes(session)) return;
 
                     result.images.forEach(item => {
-                        session.images.push({
+                        const image = {
                             url: `${IMAGE_API}${item.url}`,
                             createdAt: Date.now()
-                        });
-                        done++;
+                        };
+
+                        session.images.push(image);
+                        batch.push(image);
                     });
 
+                    // 每張生好就先存起來，中途關閉也不會遺失
                     saveState();
                     renderGallery();
-                    renderPreview();
                 }
 
                 singleCreateStatus.textContent =
-                    `完成，共生成 ${done} 張。${note}`;
+                    `完成，共生成 ${batch.length} 張。`;
 
             } catch (error) {
                 console.error('生成失敗：', error);
@@ -2104,12 +2553,19 @@ titleText.replaceWith(input);
                     : error.message;
 
                 singleCreateStatus.textContent =
-                    `生成失敗（已完成 ${done}/${total} 張）：${reason}`;
-                previewState.textContent = '生成失敗';
+                    `生成失敗（已完成 ${batch.length}/${total} 張）：${reason}`;
+                failed = true;
 
             } finally {
-                isGenerating = false;
-                button.disabled = false;
+                setGenerating(false);
+
+                // 中途失敗時，也顯示已經生好的圖
+                previewImages = batch;
+                renderPreview();
+
+                if (failed) {
+                    previewState.textContent = '生成失敗';
+                }
             }
         }
 

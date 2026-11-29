@@ -2,3 +2,11 @@
 .venv/
 __pycache__/
 *.pyc
+
+# SQLite 資料庫（每台電腦各自產生）
+data/*.db
+data/*.db-wal
+data/*.db-shm
+
+# 使用者上傳的參考圖片
+data/uploads/

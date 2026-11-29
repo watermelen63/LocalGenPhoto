@@ -1,2 +1,4 @@
 def main() -> None:
-    print("Hello from LocalGenPhoto")
+    from .launcher import main as run
+
+    raise SystemExit(run())

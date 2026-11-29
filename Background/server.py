@@ -12,6 +12,7 @@ API：
 """
 
 from contextlib import asynccontextmanager
+import base64
 import gc
 import io
 import json
@@ -24,6 +25,7 @@ import diffusers
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
+from PIL import Image
 from pydantic import BaseModel, Field
 
 try:
@@ -72,6 +74,11 @@ MODELS = {
         "guidance": 1.0,
         "offload": True,
         "extra": {},
+        # 8GB 顯存 + 16GB RAM：文字編碼器和 transformer 都量化成 4-bit
+        "nf4_text_encoder": "text_encoder",
+        "text_encoder_cls": "Qwen3ForCausalLM",
+        "nf4_transformer": "Flux2Transformer2DModel",
+        "reference": True,  # 支援參考圖片
     },
     "ernie-image-turbo": {
         "label": "ERNIE-Image Turbo (8B, Apache 2.0)",
@@ -158,6 +165,7 @@ class GenerateRequest(BaseModel):
     steps: int | None = Field(None, ge=1, le=100)
     guidance: float | None = None
     seed: int = -1
+    image_base64: str | None = None  # 參考圖片（只有 reference=True 的模型支援）
 
 
 # ---------------------------------------------------------------------------
@@ -199,17 +207,21 @@ def unload_pipe():
 def load_quantized_components(cfg: dict, dtype) -> dict:
     """依 MODELS 設定先載入量化過的元件，再當作參數傳給 from_pretrained（這些元件就不會重複下載）。
         gguf_transformer : GGUF 檔網址 → transformer
-        nf4_text_encoder : 子資料夾名稱 → 用 bitsandbytes 量化成 4-bit 的 T5 文字編碼器
+        nf4_text_encoder : 子資料夾名稱 → 用 bitsandbytes 量化成 4-bit 的文字編碼器
+        text_encoder_cls : 文字編碼器的 transformers 類別（預設 T5EncoderModel）
+        nf4_transformer  : diffusers 類別名稱 → 把 transformer 量化成 4-bit
     """
     components = {}
     # 順序很重要：T5 原檔 9.5GB，要趁 RAM 還空的時候先載入並量化到 GPU（約 3GB 顯存），
     # 之後才載 GGUF transformer（6.8GB 放 RAM）。反過來的話 16GB RAM 會不夠（os error 1455）。
     if cfg.get("nf4_text_encoder"):
-        from transformers import BitsAndBytesConfig, T5EncoderModel
+        import transformers
+        from transformers import BitsAndBytesConfig
 
+        encoder_cls = getattr(transformers, cfg.get("text_encoder_cls", "T5EncoderModel"))
         name = cfg["nf4_text_encoder"]
         print(f"[model] loading {name} as NF4")
-        components[name] = T5EncoderModel.from_pretrained(
+        components[name] = encoder_cls.from_pretrained(
             cfg["repo"],
             subfolder=name,
             quantization_config=BitsAndBytesConfig(
@@ -229,6 +241,18 @@ def load_quantized_components(cfg: dict, dtype) -> dict:
             config=cfg["repo"],
             subfolder="transformer",
             quantization_config=GGUFQuantizationConfig(compute_dtype=dtype),
+            torch_dtype=dtype,
+        )
+    if cfg.get("nf4_transformer"):
+        print("[model] loading transformer as NF4")
+        components["transformer"] = getattr(diffusers, cfg["nf4_transformer"]).from_pretrained(
+            cfg["repo"],
+            subfolder="transformer",
+            quantization_config=diffusers.BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_compute_dtype=dtype,
+            ),
             torch_dtype=dtype,
         )
     return components
@@ -310,6 +334,15 @@ def generate(req: GenerateRequest):
     if req.model not in MODELS:
         raise HTTPException(400, f"未知的模型：{req.model}")
 
+    reference = None
+    if req.image_base64:
+        if not MODELS[req.model].get("reference"):
+            raise HTTPException(400, f"{req.model} 不支援參考圖片。")
+        try:
+            reference = Image.open(io.BytesIO(base64.b64decode(req.image_base64))).convert("RGB")
+        except (ValueError, OSError):
+            raise HTTPException(400, "參考圖片無法解析。")
+
     with _gen_lock:  # 排隊：前一張沒生完，這裡會等
         cfg = MODELS[req.model]
         steps = req.steps or cfg["steps"]
@@ -338,6 +371,8 @@ def generate(req: GenerateRequest):
             )
             if req.negative_prompt:
                 kwargs["negative_prompt"] = req.negative_prompt
+            if reference is not None:
+                kwargs["image"] = reference
 
             try:
                 image = pipe(**kwargs).images[0]
@@ -385,7 +420,7 @@ def generate(req: GenerateRequest):
 
 
 # ---------------------------------------------------------------------------
-# 生圖歷史紀錄（PostgreSQL generation_records 表）
+# 生圖歷史紀錄（SQLite generation_records 表）
 # ---------------------------------------------------------------------------
 @app.get("/history")
 def list_history(limit: int = 20, offset: int = 0):
@@ -398,7 +433,7 @@ def list_history(limit: int = 20, offset: int = 0):
 
 
 # ---------------------------------------------------------------------------
-# 創作紀錄：前端把整份 sessions 送來，寫進 PostgreSQL（chat_sessions 表）
+# 創作紀錄：前端把整份 sessions 送來，寫進 SQLite（chat_sessions 表）
 # ---------------------------------------------------------------------------
 @app.get("/sessions")
 def get_sessions():

@@ -4,7 +4,7 @@
 架構：
     前端 ──► image_api.py (本檔, :8002) ──► llm_api.call_llm()      整理提示詞／追問
                                         └─► server.py (:8000) /generate  實際生圖（diffusers）
-    生成的圖片存到 data/photo/<image_id>.png，並在 data/photo.json 登記圖片名稱與版本資訊。
+    生成的圖片存到使用者資料夾的 photo/<image_id>.png（位置見 paths.py），紀錄寫入 SQLite。
 
 啟動（三個都要開）：
     ollama serve
@@ -13,7 +13,9 @@
 
 API：
     POST /api/v1/image-generation       主要入口（契約 §3）
+    POST /api/v1/assets                 上傳參考圖片（body 直接放圖片內容），回傳 asset_id
     GET  /api/v1/images/{image_id}      取得圖片檔（契約 §5.1 的 images[].url）
+    DELETE /api/v1/images/{image_id}    刪除圖片檔與紀錄（無法復原）
     GET  /api/v1/images                 列出 photo.json 裡所有圖片紀錄
     GET  /api/v1/conversations/{id}     除錯用：查看對話狀態
 
@@ -23,8 +25,11 @@ API：
     之後 server.py 若加上 img2img，只需要改 run_engine() 這一個函式。
 """
 
+import base64
 from contextlib import asynccontextmanager
+import io
 import json
+import re
 import threading
 import time
 import urllib.error
@@ -38,10 +43,12 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from PIL import Image
 
 try:
     from database import (
         DatabaseUnavailableError,
+        delete_photo_record,
         find_photo_record,
         get_conversation_record,
         init_db,
@@ -52,6 +59,7 @@ try:
 except ImportError:
     from Background.database import (
         DatabaseUnavailableError,
+        delete_photo_record,
         find_photo_record,
         get_conversation_record,
         init_db,
@@ -59,6 +67,11 @@ except ImportError:
         load_photo_records,
         save_conversation_record,
     )
+
+try:
+    from paths import DATA_DIR
+except ImportError:
+    from Background.paths import DATA_DIR
 
 from llm_api import (
     ChatRequest,
@@ -75,7 +88,7 @@ from llm_api import _lock as _conv_lock
 # 設定
 # ---------------------------------------------------------------------------
 ENGINE_URL = "http://127.0.0.1:8000/generate"  # Background/server.py
-ENGINE_MODEL = "flux1-schnell"  # server.py MODELS 裡的 id；None = 用 server.py 的預設模型
+ENGINE_MODEL = "flux2-klein-4b"  # server.py MODELS 裡的 id；None = 用 server.py 的預設模型
 ENGINE_TIMEOUT = 900         # 第一次載入模型可能很久
 DEFAULT_SIZE = (1024, 1024)  # 對話式生圖沒有指定尺寸時使用
 MIN_SIDE, MAX_SIDE = 256, 2048  # 與 server.py 的限制一致
@@ -83,9 +96,15 @@ SIZE_MULTIPLE = 16           # diffusion 模型的寬高需為 16 的倍數
 MAX_COUNT = 4                # 契約 §9 待確認：單次最多張數
 RATIO_TOLERANCE = 0.02       # resolution 與 aspect_ratio 允許的誤差（2%）
 
-ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "data"
 PHOTO_DIR = DATA_DIR / "photo"
+UPLOAD_DIR = DATA_DIR / "uploads"  # 使用者上傳的參考圖片
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_REFERENCE_SIDE = 1024
+ASSET_ID_PATTERN = re.compile(r"asset_[0-9a-f]{12}")
+REFERENCE_HINT = (
+    "Use the character in the reference image as the character described. "
+    "Keep their hair, eyes, hat and outfit the same as in the reference image. "
+)
 
 
 @asynccontextmanager
@@ -118,7 +137,7 @@ async def on_db_error(_: Request, exc: DatabaseUnavailableError):
 
 
 # ---------------------------------------------------------------------------
-# Image Storage：data/photo/*.png + PostgreSQL（photo_records 表）
+# Image Storage：data/photo/*.png + SQLite（photo_records 表）
 # ---------------------------------------------------------------------------
 _store_lock = threading.Lock()
 
@@ -168,6 +187,43 @@ def to_image_item(record: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# 參考圖片（Asset）：data/uploads/<asset_id>.png
+# ---------------------------------------------------------------------------
+def asset_path(asset_id: str) -> Path | None:
+    """只接受自己產生的 asset_id 格式，避免讀到其他檔案。"""
+    if not ASSET_ID_PATTERN.fullmatch(asset_id):
+        return None
+    path = UPLOAD_DIR / f"{asset_id}.png"
+    return path if path.is_file() else None
+
+
+def save_asset(data: bytes) -> str:
+    """統一轉成 PNG：透明背景鋪白，太大的圖縮小。"""
+    source = Image.open(io.BytesIO(data)).convert("RGBA")
+    image = Image.new("RGB", source.size, "white")
+    image.paste(source, mask=source.getchannel("A"))
+    image.thumbnail((MAX_REFERENCE_SIDE, MAX_REFERENCE_SIDE))
+    asset_id = "asset_" + uuid.uuid4().hex[:12]
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    image.save(UPLOAD_DIR / f"{asset_id}.png")
+    return asset_id
+
+
+@app.post("/api/v1/assets")
+async def upload_asset(request: Request):
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > MAX_UPLOAD_BYTES:
+            return error_response(413, "ASSET_TOO_LARGE", "參考圖片不可超過 10 MB。")
+    try:
+        asset_id = save_asset(bytes(data))
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return error_response(400, "INVALID_ASSET", "無法讀取這個圖片檔。")
+    return {"asset_id": asset_id}
+
+
+# ---------------------------------------------------------------------------
 # Image Engine：呼叫 server.py
 # ---------------------------------------------------------------------------
 class EngineError(RuntimeError):
@@ -176,8 +232,11 @@ class EngineError(RuntimeError):
         self.status, self.code, self.retryable = status, code, retryable
 
 
-def run_engine(prompt: str, width: int, height: int, seed: int = -1) -> tuple[bytes, int]:
+def run_engine(prompt: str, width: int, height: int, seed: int = -1,
+               reference: Path | None = None) -> tuple[bytes, int]:
     payload = {"prompt": prompt, "width": width, "height": height, "seed": seed}
+    if reference is not None:
+        payload["image_base64"] = base64.b64encode(reference.read_bytes()).decode("ascii")
     if ENGINE_MODEL:
         payload["model"] = ENGINE_MODEL
     req = urllib.request.Request(
@@ -238,8 +297,11 @@ def handle_single(req: SingleGenerationRequest):
         return error_response(400, "INVALID_RESOLUTION", msg)
     if req.count > MAX_COUNT:
         return error_response(400, "INVALID_COUNT", f"count 最多為 {MAX_COUNT}。")
+    reference = None
     if req.input_image is not None:
-        return error_response(400, "INPUT_IMAGE_NOT_SUPPORTED", "目前尚未支援 input_image 參考圖片。")
+        reference = asset_path(req.input_image.asset_id)
+        if reference is None:
+            return error_response(404, "ASSET_NOT_FOUND", "找不到上傳的參考圖片。")
 
     # 多一步：先用 LLM 把提示詞與風格翻成英文，再交給生圖引擎
     try:
@@ -251,11 +313,13 @@ def handle_single(req: SingleGenerationRequest):
         style += " style"
     prompt = f"{en['prompt']}, {style}" if style else en["prompt"]
     print(f"[translate] {req.prompt!r} / {req.style!r} -> {prompt!r}")
+    if reference is not None:
+        prompt = REFERENCE_HINT + prompt
     w, h = req.resolution.width, req.resolution.height
     images = []
     try:
         for _ in range(req.count):
-            png, seed = run_engine(prompt, w, h)
+            png, seed = run_engine(prompt, w, h, reference=reference)
             rec = store_image(png, prompt=prompt, width=w, height=h, seed=seed,
                               version=1, parent_image_id=None, conversation_id=None)
             images.append(to_image_item(rec))
@@ -340,6 +404,21 @@ def get_image(image_id: str):
     if path is None or not path.is_file():
         return error_response(404, "IMAGE_NOT_FOUND", "找不到指定的圖片。")
     return FileResponse(path, media_type="image/png")
+
+
+@app.delete("/api/v1/images/{image_id}")
+def delete_image(image_id: str):
+    with _store_lock:
+        rec = find_record(image_id)
+        if rec is None:
+            return error_response(404, "IMAGE_NOT_FOUND", "找不到指定的圖片。")
+        # 先刪檔案：如果檔案被占用刪不掉，紀錄還在，可以再試一次
+        try:
+            (PHOTO_DIR / rec["filename"]).unlink(missing_ok=True)
+        except OSError:
+            return error_response(500, "IMAGE_DELETE_FAILED", "圖片檔案無法刪除。", retryable=True)
+        delete_photo_record(image_id)
+    return {"deleted": image_id}
 
 
 @app.get("/api/v1/images")
